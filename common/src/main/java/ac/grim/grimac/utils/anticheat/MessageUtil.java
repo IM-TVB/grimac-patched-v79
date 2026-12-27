@@ -109,6 +109,9 @@ public class MessageUtil {
                     // LAZY EVALUATION: We only call the expensive function (like getTPS)
                     // if we actually found its placeholder in the string.
                     value = func.apply(grimPlayer);
+                    // Player-derived values (e.g. a username containing "%...%") must not be
+                    // re-parsed as placeholders by the PAPI/legacy pass below.
+                    if (value != null) value = value.replace('%', PLACEHOLDER_ESCAPE_CHAR);
                 }
             }
 
