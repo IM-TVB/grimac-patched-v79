@@ -15,6 +15,7 @@ import ac.grim.grimac.utils.math.VectorUtils;
 import com.github.retrooper.packetevents.event.PacketReceiveEvent;
 import com.github.retrooper.packetevents.protocol.component.ComponentTypes;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
+import com.github.retrooper.packetevents.protocol.item.enchantment.type.EnchantmentTypes;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.player.DiggingAction;
@@ -589,11 +590,28 @@ public class KillAura extends Check implements PacketReceiveListener, RotationLi
         }
         if (checkKeepSprint && target != null && target.isLivingEntity && player.isSprinting
                 && !isSpear(player.inventory.getHeldItem())
-                && lastRawHSpeed > 0.23) {
+                && lastRawHSpeed > 0.23
+                && shouldSlowSprintOnAttack()) {
             pendingKeepSprintCheck = true;
         }
 
         updateLastAttack(entityId, targetCenter);
+    }
+
+    /**
+     * Vanilla (1.9+) only applies the 0.6x sprint-attack slowdown and stops sprinting when the attack
+     * is made with >= 90% cooldown progress (or with a Knockback enchant before 1.21). 1.8 clients
+     * always slow on a sprint attack. Arming KeepSprint on early spam clicks false-flags normal
+     * players who click during cooldown, especially with slow weapons such as the Mace.
+     */
+    private boolean shouldSlowSprintOnAttack() {
+        if (player.getClientVersion().isOlderThanOrEquals(ClientVersion.V_1_8)) return true;
+        if (player.attackCooldown.getMinimumProgress() > 0.9F) return true;
+        if (player.getClientVersion().isOlderThan(ClientVersion.V_1_21)) {
+            ItemStack held = player.inventory.getHeldItem();
+            return held != null && held.getEnchantmentLevel(EnchantmentTypes.KNOCKBACK) > 0;
+        }
+        return false;
     }
 
     @Override

@@ -12,6 +12,7 @@ import ac.grim.grimac.checks.impl.combat.KillAura;
 import ac.grim.grimac.player.GrimPlayer;
 import ac.grim.grimac.utils.reflection.GeyserUtil;
 import com.github.retrooper.packetevents.event.PacketReceiveEvent;
+import com.github.retrooper.packetevents.protocol.component.ComponentTypes;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.protocol.player.InteractionHand;
@@ -112,6 +113,9 @@ public class Check extends GrimProcessor implements AbstractCheck {
 
     public static boolean isSpearItem(ItemStack item) {
         if (item == null || item.getType() == null) return false;
+        // Keep parity with KillAura.isSpear / NoSlow.isSpear: any item with the piercing_weapon
+        // component (including datapack/custom spears) causes the vanilla client to send STAB.
+        if (item.hasComponent(ComponentTypes.PIERCING_WEAPON)) return true;
         String key = item.getType().getName().getKey();
         return endsWithIgnoreCase(key, "_spear");
     }
