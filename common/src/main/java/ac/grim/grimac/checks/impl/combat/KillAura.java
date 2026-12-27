@@ -92,6 +92,15 @@ public class KillAura extends Check implements PacketReceiveListener, RotationLi
     private double noSwingBuffer = 0;
     private double useAttackBuffer = 0;
 
+    // Deferred off-angle checks: clients send ATTACK before their tick's movement/look packet, so player.yaw
+    // at attack time is a tick behind. Evaluating the angle there false-flags normal players who turn/flick
+    // while attacking, so the angle is measured once the tick's real rotation arrives (movement packet / tick end).
+    private static final int MAX_PENDING_ANGLE_CHECKS = 4;
+    private final boolean[] pendingAngleActive = new boolean[MAX_PENDING_ANGLE_CHECKS];
+    private final long[] pendingAngleTick = new long[MAX_PENDING_ANGLE_CHECKS];
+    private final SimpleCollisionBox[] pendingAngleBox = new SimpleCollisionBox[MAX_PENDING_ANGLE_CHECKS];
+    private int pendingAngleNext = 0;
+
     // KeepSprint (raw incoming flying position tracking to avoid pre-prediction player.x/lastX lag)
     private boolean hasLastRawPos = false;
     private double lastRawX = 0;
@@ -284,6 +293,9 @@ public class KillAura extends Check implements PacketReceiveListener, RotationLi
 
         // Advance tickCounter on validated CLIENT_TICK_END for 1.21.2+ clients (>=30ms spacing, <=22/sec)
         if (event.getPacketType() == PacketType.Play.Client.CLIENT_TICK_END && player.supportsEndTick()) {
+            // No movement packet with this tick's look arrived (idle 1.21.2+ client) - the last sent rotation is
+            // still the rotation the attack used, so evaluate deferred off-angle checks with it.
+            evaluatePendingAngleChecks(player.yaw, player.pitch, player.lastYaw);
             long now = System.nanoTime();
             if (tickEndWindowStartNanos == 0 || (now - tickEndWindowStartNanos) >= 1_000_000_000L) {
                 tickEndWindowStartNanos = now;
@@ -528,56 +540,12 @@ public class KillAura extends Check implements PacketReceiveListener, RotationLi
             }
         }
 
-        // 2. ClickAura / Backwards KillAura: measure angle to closest point on the client-interpolated hitbox
+        // 2. ClickAura / Backwards KillAura: measure angle to closest point on the client-interpolated hitbox.
+        // ATTACK arrives before this tick's movement/look packet, so player.yaw/pitch are a tick behind here;
+        // queue the check and evaluate it as soon as the real attack rotation is known.
         if (checkInvalidAngle && target != null && targetBox != null
                 && target.isLivingEntity && !player.isGliding && !player.inRealVehicle() && (target.riding == null || !target.riding.isRealVehicle())) {
-            Vector3dm closest = VectorUtils.cutBoxToVector(player.x, player.y + player.getEyeHeight(), player.z, targetBox);
-            double dx = closest.getX() - player.x;
-            double dz = closest.getZ() - player.z;
-            double horizDistSq = dx * dx + dz * dz;
-            boolean bedrock = isBedrockPlayer();
-            if (horizDistSq > 0.36 && Math.abs(player.pitch) < 70.0f) {
-                float targetYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
-                float curDiff = angleDiff(player.yaw, targetYaw);
-                float lastDiff = angleDiff(player.lastYaw, targetYaw);
-                float minDiff = Math.min(curDiff, lastDiff);
-                if (hasRawRot) minDiff = Math.min(minDiff, angleDiff(rawYaw, targetYaw));
-                if (hasPrevRawRot) minDiff = Math.min(minDiff, angleDiff(prevRawYaw, targetYaw));
-                if (horizDistSq <= 2.25 || bedrock) {
-                    // Close-range (0.6-1.5b) or Bedrock: only catch blatant behind-the-back hits (>135 deg) with 2-hit buffer
-                    if (minDiff > 135.0f) {
-                        offAngleBuffer += 1.0;
-                        if (offAngleBuffer >= 2.0) {
-                            offAngleBuffer = 1.0;
-                            cancelFlagAndSuppress(event, String.format("off-angle(diff=%.1fdeg)", minDiff));
-                            updateLastAttack(entityId, targetCenter);
-                            return;
-                        }
-                    } else {
-                        offAngleBuffer = Math.max(0, offAngleBuffer - 0.5);
-                    }
-                } else if (minDiff > maxAttackAngleDeg) {
-                    // >1.5b Java: instant cancel for true behind-the-back hits (>135 deg); buffer 105-135 deg for fast flicks
-                    if (minDiff > 135.0f) {
-                        cancelFlagAndSuppress(event, String.format("off-angle(diff=%.1fdeg)", minDiff));
-                        updateLastAttack(entityId, targetCenter);
-                        return;
-                    }
-                    if (isSpear(player.inventory.getHeldItem()) || (tickCounter - lastSpearStabTick) <= 5) {
-                        offAngleBuffer = Math.max(0, offAngleBuffer - 0.5);
-                    } else {
-                        offAngleBuffer += 1.0;
-                    }
-                    if (offAngleBuffer >= 2.0) {
-                        offAngleBuffer = 1.0;
-                        cancelFlagAndSuppress(event, String.format("off-angle(diff=%.1fdeg)", minDiff));
-                        updateLastAttack(entityId, targetCenter);
-                        return;
-                    }
-                } else {
-                    offAngleBuffer = Math.max(0, offAngleBuffer - 0.5);
-                }
-            }
+            queueAngleCheck(targetBox);
         }
 
         // 3. Attacking while actively eating / drinking / blocking / drawing bow (exempts 1.21.11 Spear charge)
@@ -630,7 +598,12 @@ public class KillAura extends Check implements PacketReceiveListener, RotationLi
 
     @Override
     public void process(final RotationUpdate rotationUpdate) {
-        if (!enabled || player.disableGrim || isBedrockPlayer()) return;
+        if (!enabled || player.disableGrim) return;
+
+        // Evaluate deferred off-angle checks with the real rotation the attack was made with
+        evaluatePendingAngleChecks(rotationUpdate.newYaw(), rotationUpdate.newPitch(), rotationUpdate.oldYaw());
+
+        if (isBedrockPlayer()) return;
         if (player.gamemode == GameMode.CREATIVE || player.gamemode == GameMode.SPECTATOR) return;
 
         // 5. Silent-Aim Snap-Back Detection (snaps >35 deg to attack, then snaps right back within 2 ticks)
@@ -788,6 +761,79 @@ public class KillAura extends Check implements PacketReceiveListener, RotationLi
             zeroPitchStreak = 0;
             prevAttackDeltaYaw = 0;
             aimLockStreak = 0;
+        }
+    }
+
+    private void queueAngleCheck(SimpleCollisionBox box) {
+        int slot = pendingAngleNext;
+        pendingAngleNext = (pendingAngleNext + 1) % MAX_PENDING_ANGLE_CHECKS;
+        pendingAngleActive[slot] = true;
+        pendingAngleTick[slot] = tickCounter;
+        pendingAngleBox[slot] = box.copy();
+    }
+
+    /**
+     * Evaluates queued off-angle checks once the rotation the attack was actually made with is known
+     * (the tick's movement packet has been processed, or the tick ended without a movement packet).
+     */
+    private void evaluatePendingAngleChecks(float curYaw, float curPitch, float prevYaw) {
+        for (int i = 0; i < MAX_PENDING_ANGLE_CHECKS; i++) {
+            if (!pendingAngleActive[i]) continue;
+            pendingAngleActive[i] = false;
+            SimpleCollisionBox box = pendingAngleBox[i];
+            pendingAngleBox[i] = null;
+            if (box == null) continue;
+            // Drop checks that belong to an older tick (e.g. a teleport or a skipped movement tick)
+            if (pendingAngleTick[i] != tickCounter) continue;
+            if (player.uncertaintyHandler.lastTeleportTicks.hasOccurredSince(1)) continue;
+
+            Vector3dm closest = VectorUtils.cutBoxToVector(player.x, player.y + player.getEyeHeight(), player.z, box);
+            double dx = closest.getX() - player.x;
+            double dz = closest.getZ() - player.z;
+            double horizDistSq = dx * dx + dz * dz;
+            if (horizDistSq <= 0.36 || Math.abs(curPitch) >= 70.0f) continue;
+
+            boolean bedrock = isBedrockPlayer();
+            float targetYaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+            float minDiff = Math.min(angleDiff(curYaw, targetYaw), angleDiff(prevYaw, targetYaw));
+            if (hasRawRot) minDiff = Math.min(minDiff, angleDiff(rawYaw, targetYaw));
+            if (hasPrevRawRot) minDiff = Math.min(minDiff, angleDiff(prevRawYaw, targetYaw));
+
+            if (horizDistSq <= 2.25 || bedrock) {
+                // Close-range (0.6-1.5b) or Bedrock: only catch blatant behind-the-back hits (>135 deg) with 2-hit buffer
+                if (minDiff > 135.0f) {
+                    offAngleBuffer += 1.0;
+                    if (offAngleBuffer >= 2.0) {
+                        offAngleBuffer = 1.0;
+                        flagOffAngle(minDiff);
+                    }
+                } else {
+                    offAngleBuffer = Math.max(0, offAngleBuffer - 0.5);
+                }
+            } else if (minDiff > maxAttackAngleDeg) {
+                // >1.5b Java: instant flag for true behind-the-back hits (>135 deg); buffer 105-135 deg for fast flicks
+                if (minDiff > 135.0f) {
+                    flagOffAngle(minDiff);
+                } else {
+                    if (isSpear(player.inventory.getHeldItem()) || (tickCounter - lastSpearStabTick) <= 5) {
+                        offAngleBuffer = Math.max(0, offAngleBuffer - 0.5);
+                    } else {
+                        offAngleBuffer += 1.0;
+                    }
+                    if (offAngleBuffer >= 2.0) {
+                        offAngleBuffer = 1.0;
+                        flagOffAngle(minDiff);
+                    }
+                }
+            } else {
+                offAngleBuffer = Math.max(0, offAngleBuffer - 0.5);
+            }
+        }
+    }
+
+    private void flagOffAngle(float minDiff) {
+        if (flag(String.format("off-angle(diff=%.1fdeg)", minDiff))) {
+            triggerDamageSuppression();
         }
     }
 

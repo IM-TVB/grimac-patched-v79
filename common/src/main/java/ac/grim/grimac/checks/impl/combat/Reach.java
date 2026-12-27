@@ -148,7 +148,11 @@ public class Reach extends Check implements PacketReceiveListener {
 
         // If the player set their look, or we know they have a new tick
         if (isUpdate(type)) {
-            tickBetterReachCheckWithAngle();
+            // Transactions can arrive between ATTACK and the tick's movement packet, where the look is still a
+            // tick behind. Look-vector checks are only reliable once a movement packet / tick end arrived.
+            boolean lookCurrent = WrapperPlayClientPlayerFlying.isFlying(type)
+                    || (type == PacketType.Play.Client.CLIENT_TICK_END && player.supportsEndTickPreVia());
+            tickBetterReachCheckWithAngle(lookCurrent);
         }
     }
 
@@ -369,49 +373,14 @@ public class Reach extends Check implements PacketReceiveListener {
                 }
             }
 
-            // Even on the first hit (cancelBuffer == 0), block blatant off-target hitbox/killaura attacks
-            // while giving wide flick cushion (>=0.95) because the tick's LOOK packet has not arrived yet.
-            if (blockBlatantHitbox && !inVehicleContext && !isBedrockPlayer()
-                    && !player.isGliding
-                    && player.getTransactionPing() < 250
-                    && !player.uncertaintyHandler.lastTeleportTicks.hasOccurredSince(5)
-                    && !isSpearDashMacroExempt(400L)) {
-                float yawDelta = angleDiff(player.yaw, player.lastYaw);
-                double baseMargin = Math.max(blatantHitboxCancelMargin, 0.95);
-                double flickCushion = yawDelta > 10.0f ? 0.35 : 0.0;
-                SimpleCollisionBox paddedBox = targetBox.copy().expand(baseMargin + flickCushion);
-                double rayDistance = maxReach + 3;
-                double[] eyeHeights = getScopedEyeHeights();
-                Vector3dm[] lookDirs = new Vector3dm[3];
-                int lookDirCount = 0;
-                lookDirs[lookDirCount++] = ReachUtils.getLook(player, player.yaw, player.pitch);
-                if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_8)) {
-                    lookDirs[lookDirCount++] = ReachUtils.getLook(player, player.lastYaw, player.pitch);
-                    lookDirs[lookDirCount++] = ReachUtils.getLook(player, player.lastYaw, player.lastPitch);
-                }
-
-                for (int li = 0; li < lookDirCount; li++) {
-                    Vector3dm lookVec = lookDirs[li];
-                    lookVec.multiply(rayDistance);
-                    for (double eye : eyeHeights) {
-                        double eyeY = player.y + eye;
-                        if (ReachUtils.isVecInside(paddedBox, player.x, eyeY, player.z)) {
-                            return false;
-                        }
-                        if (ReachUtils.calculateIntercept(paddedBox, player.x, eyeY, player.z,
-                                player.x + lookVec.getX(), eyeY + lookVec.getY(), player.z + lookVec.getZ()).first() != null) {
-                            return false;
-                        }
-                    }
-                }
-                return true;
-            }
-
+            // Blatant off-target hitbox/killaura hits are evaluated post-look in tickBetterReachCheckWithAngle:
+            // ATTACK is sent before the tick's movement/look packet, so player.yaw/pitch are a tick behind here
+            // and evaluating look vectors at this point false-cancels normal players who turn/flick while attacking.
             return false;
         }
     }
 
-    private void tickBetterReachCheckWithAngle() {
+    private void tickBetterReachCheckWithAngle(boolean lookCurrent) {
         for (Int2ObjectMap.Entry<InteractionData> attack : playerAttackQueue.int2ObjectEntrySet()) {
             PacketEntity reachEntity = player.compensatedEntities.entityMap.get(attack.getIntKey());
             if (reachEntity == null) continue;
@@ -448,10 +417,69 @@ public class Reach extends Check implements PacketReceiveListener {
                         if (killAura != null) killAura.triggerDamageSuppression();
                     }
                 }
+                case NONE -> {
+                    // Post-look blatant off-target hitbox/killaura check. The look vectors are only reliable once
+                    // this tick's movement packet (or tick end) arrived, so this runs here instead of at ATTACK time.
+                    if (lookCurrent && isBlatantOffTargetHit(reachEntity, interactionData)) {
+                        String added = "blatant-hitbox, type=" + reachEntity.getType().getName().getKey();
+                        if (reachEntity instanceof PacketEntitySizeable sizeable) {
+                            added += ", size=" + sizeable.size;
+                        }
+                        if (player.checkManager.get(Hitboxes.class).flag(added)) {
+                            KillAura killAura = player.checkManager.get(KillAura.class);
+                            if (killAura != null) killAura.triggerDamageSuppression();
+                        }
+                    }
+                }
             }
         }
 
         playerAttackQueue.clear();
+    }
+
+    private boolean isBlatantOffTargetHit(PacketEntity reachEntity, InteractionData interactionData) {
+        if (!blockBlatantHitbox || interactionData.inVehicleContext() || isBedrockPlayer()
+                || player.isGliding
+                || player.getTransactionPing() >= 250
+                || player.uncertaintyHandler.lastTeleportTicks.hasOccurredSince(5)
+                || isSpearDashMacroExempt(400L)) {
+            return false;
+        }
+
+        SimpleCollisionBox targetBox = getTargetBox(reachEntity);
+        double maxReach = applyReachModifiers(targetBox, interactionData.hasAttackRange(), interactionData.maxReach(), interactionData.hitboxMargin(), !player.packetStateData.didLastMovementIncludePosition, interactionData.inVehicleContext());
+        float yawDelta = angleDiff(player.yaw, player.lastYaw);
+        double baseMargin = Math.max(blatantHitboxCancelMargin, 0.95);
+        double flickCushion = yawDelta > 10.0f ? 0.35 : 0.0;
+        SimpleCollisionBox paddedBox = targetBox.copy().expand(baseMargin + flickCushion);
+        double rayDistance = maxReach + 3;
+        double[] eyeHeights = getScopedEyeHeights();
+        double x = interactionData.x();
+        double y = interactionData.y();
+        double z = interactionData.z();
+        Vector3dm[] lookDirs = new Vector3dm[3];
+        int lookDirCount = 0;
+        lookDirs[lookDirCount++] = ReachUtils.getLook(player, player.yaw, player.pitch);
+        if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_8)) {
+            lookDirs[lookDirCount++] = ReachUtils.getLook(player, player.lastYaw, player.pitch);
+            lookDirs[lookDirCount++] = ReachUtils.getLook(player, player.lastYaw, player.lastPitch);
+        }
+
+        for (int li = 0; li < lookDirCount; li++) {
+            Vector3dm lookVec = lookDirs[li];
+            lookVec.multiply(rayDistance);
+            for (double eye : eyeHeights) {
+                double eyeY = y + eye;
+                if (ReachUtils.isVecInside(paddedBox, x, eyeY, z)) {
+                    return false;
+                }
+                if (ReachUtils.calculateIntercept(paddedBox, x, eyeY, z,
+                        x + lookVec.getX(), eyeY + lookVec.getY(), z + lookVec.getZ()).first() != null) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     @NotNull
