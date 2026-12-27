@@ -53,6 +53,9 @@ public final class PlayerBaseTick {
         player.baseTickWaterPushing.zero();
         player.baseTickApplied.zero();
 
+        player.wasInPowderSnow = player.isInPowderSnow;
+        player.isInPowderSnow = false;
+
         if (player.isFlying && player.isSneaking && !player.inVehicle()) {
             double flyingShift = player.flySpeed * -3;
             player.baseTickAddVector(0, flyingShift, 0);

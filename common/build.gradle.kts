@@ -89,6 +89,8 @@ tasks.test {
     useJUnitPlatform()
     // The live-write regression resolves Grim's version without a server loader.
     systemProperty("GrimPlatformOverride", "bukkit")
+    // Byte Buddy 1.15.4 (via Mockito) needs this on JDK 25 test JVMs.
+    systemProperty("net.bytebuddy.experimental", "true")
 }
 
 publishing.publications.create<MavenPublication>("maven") {
