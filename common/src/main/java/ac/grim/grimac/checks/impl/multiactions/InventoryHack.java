@@ -191,7 +191,9 @@ public class InventoryHack extends Check implements PacketReceiveListener {
             if (activeSprintMoveTicks == 0) {
                 invMoveBuffer = Math.max(0, invMoveBuffer - 0.5);
             }
-            tickCounter++;
+            if (!player.supportsEndTick()) {
+                tickCounter++;
+            }
             return;
         }
 

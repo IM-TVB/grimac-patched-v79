@@ -161,7 +161,9 @@ public class MultiKeybind extends Check implements PacketReceiveListener {
                 lastSneakTick = -100;
             }
             lastFlyingNanos = now;
-            tickCounter++;
+            if (!player.supportsEndTick()) {
+                tickCounter++;
+            }
             return;
         }
 

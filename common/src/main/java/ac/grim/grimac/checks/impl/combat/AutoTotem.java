@@ -157,8 +157,10 @@ public class AutoTotem extends Check implements PacketReceiveListener, PacketSen
                 lastRawPitch = rpitch;
                 hasLastRawRot = true;
             }
-            tickCounter++;
-            swappedToTotemAndOffhandedThisTick = false;
+            if (!player.supportsEndTick()) {
+                tickCounter++;
+                swappedToTotemAndOffhandedThisTick = false;
+            }
             return;
         }
 

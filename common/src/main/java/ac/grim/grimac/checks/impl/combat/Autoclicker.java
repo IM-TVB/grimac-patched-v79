@@ -99,20 +99,24 @@ public class Autoclicker extends Check implements PacketReceiveListener {
             }
             lastFlyingNanos = now;
 
-            // Roll 20-client-tick CPS window
-            int slot = ringIdx % 20;
-            swingsIn20Ticks -= swingsPerTickRing[slot];
-            swingsPerTickRing[slot] = swingsThisTick;
-            swingsIn20Ticks += swingsThisTick;
-            ringIdx++;
-            swingsThisTick = 0;
+            // On 1.21.2+ clients the tick is already advanced by validated CLIENT_TICK_END; counting flying
+            // packets as well would advance tickCounter and the CPS window twice per tick.
+            if (!player.supportsEndTick()) {
+                // Roll 20-client-tick CPS window
+                int slot = ringIdx % 20;
+                swingsIn20Ticks -= swingsPerTickRing[slot];
+                swingsPerTickRing[slot] = swingsThisTick;
+                swingsIn20Ticks += swingsThisTick;
+                ringIdx++;
+                swingsThisTick = 0;
 
-            tickCounter++;
-            attacksThisTick = 0;
+                tickCounter++;
+                attacksThisTick = 0;
 
-            // Auto-expire isDigging after 60 ticks so a client sending START_DIGGING without FINISH/CANCEL cannot disable Autoclicker
-            if (isDigging && (tickCounter - lastDigTick) > 60) {
-                isDigging = false;
+                // Auto-expire isDigging after 60 ticks so a client sending START_DIGGING without FINISH/CANCEL cannot disable Autoclicker
+                if (isDigging && (tickCounter - lastDigTick) > 60) {
+                    isDigging = false;
+                }
             }
             return;
         }

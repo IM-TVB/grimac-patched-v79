@@ -147,9 +147,11 @@ public class AutoMine extends Check implements PacketReceiveListener {
                 hasPrevRawRot = true;
             }
 
-            tickCounter++;
-            digsInBurstCount = 0;
-            digBurstWindowStartNanos = 0;
+            if (!player.supportsEndTick()) {
+                tickCounter++;
+                digsInBurstCount = 0;
+                digBurstWindowStartNanos = 0;
+            }
 
             if (player.uncertaintyHandler.lastTeleportTicks.hasOccurredSince(5)) {
                 pendingSnapLock = false;

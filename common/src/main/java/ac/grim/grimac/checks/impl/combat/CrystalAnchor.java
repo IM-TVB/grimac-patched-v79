@@ -234,7 +234,9 @@ public class CrystalAnchor extends Check implements PacketReceiveListener, Packe
                 hasPrevRawRot = true;
             }
 
-            tickCounter++;
+            if (!player.supportsEndTick()) {
+                tickCounter++;
+            }
             if (player.uncertaintyHandler.lastTeleportTicks.hasOccurredSince(5)) {
                 crystalSnapTick = -100;
                 lastAnchorPlacePos = Long.MIN_VALUE;

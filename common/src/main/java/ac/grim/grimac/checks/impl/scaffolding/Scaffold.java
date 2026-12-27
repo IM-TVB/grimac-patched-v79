@@ -186,7 +186,9 @@ public class Scaffold extends Check implements PacketReceiveListener {
                 sprintBridgeStreak = 0;
             }
 
-            rollTickWindow();
+            if (!player.supportsEndTick()) {
+                rollTickWindow();
+            }
             return;
         }
 

@@ -134,7 +134,9 @@ public class Criticals extends Check implements PacketReceiveListener {
 
             prevPacketOnGround = lastPacketOnGround;
             lastPacketOnGround = onGround;
-            tickCounter++;
+            if (!player.supportsEndTick()) {
+                tickCounter++;
+            }
             return;
         }
 
