@@ -23,7 +23,7 @@ on:
                 type: string
                 default: 'ubuntu-latest'
             refresh-gradle-cache:
-                description: 'Write a new Gradle User Home cache entry instead of using read-only ix caching.'
+                description: 'Write a new Gradle User Home cache entry instead of using read-only caching.'
                 required: false
                 type: boolean
                 default: false

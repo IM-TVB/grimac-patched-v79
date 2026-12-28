@@ -50,7 +50,7 @@ public class Embed implements JsonSerializable {
         if ((element = json.get("color")) != null) color(element.getAsInt());
         if ((element = json.get("footer")) != null) footer(new EmbedFooter(element));
         if ((element = json.get("image")) != null) imageURL(element.getAsJsonObject().get("url").getAsString());
-        if ((element = json.get("thumbnail")) != null) imageURL(element.getAsJsonObject().get("url").getAsString());
+        if ((element = json.get("thumbnail")) != null) thumbnailURL(element.getAsJsonObject().get("url").getAsString());
         if ((element = json.get("author")) != null) author(new EmbedAuthor(element));
         if ((element = json.get("fields")) != null) fields(deserializeArray(element.getAsJsonArray(), EmbedField[]::new, EmbedField::new));
     }

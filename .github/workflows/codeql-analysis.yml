@@ -14,7 +14,7 @@ name: "CodeQL"
 on:
   workflow_dispatch:
   push:
-    branches: [dev]
+    branches: [main]
 
 jobs:
   analyze:

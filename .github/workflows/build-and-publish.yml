@@ -35,7 +35,7 @@ on:
                 type: boolean
                 default: true
             refresh-gradle-cache:
-                description: 'Write a new Gradle User Home cache entry. Normal ix runs restore state without uploading it.'
+                description: 'Write a new Gradle User Home cache entry. Normal runs restore state without uploading it.'
                 required: false
                 type: boolean
                 default: false
@@ -82,9 +82,9 @@ jobs:
             - name: Setup Gradle
               uses: gradle/actions/setup-gradle@v6
               with:
-                  # ix workspaces are disposable. Restore shared Gradle state by default;
-                  # only explicitly seeded runs upload the large Gradle User Home cache.
-                  cache-read-only: ${{ github.event_name == 'pull_request' || (inputs.runner == 'ix' && !inputs.refresh-gradle-cache) }}
+                  # Restore shared Gradle state by default; only explicitly seeded runs
+                  # upload the large Gradle User Home cache.
+                  cache-read-only: ${{ github.event_name == 'pull_request' || !inputs.refresh-gradle-cache }}
                   cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
 
             - name: Set Git Environment Variables
