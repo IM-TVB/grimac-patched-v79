@@ -498,13 +498,13 @@ public class Reach extends Check implements PacketReceiveListener {
         if (!isPrediction) {
             // 1.7 players do not have any of these issues! They are always on the latest look vector
             if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_8)) {
-                possibleLookDirs.add(ReachUtils.getLook(player, player.lastYaw, player.pitch));
+                possibleLookDirs.add(ReachUtils.getLook(player, player.lastTickYaw, player.pitch));
 
-                // On 1.21.2+ Java clients with ClientTickEnd (!canSkipTicks), lastYaw/lastPitch is not needed
+                // On 1.21.2+ Java clients with ClientTickEnd (!canSkipTicks), lastTickYaw/lastTickPitch is not needed
                 // when strictLookVectors is enabled, closing a full tick of silent-aim/hitbox lenience.
                 if (player.getClientVersion().isNewerThanOrEquals(ClientVersion.V_1_9)
                         && (!strictLookVectors || player.canSkipTicks() || isBedrockPlayer())) {
-                    possibleLookDirs.add(ReachUtils.getLook(player, player.lastYaw, player.lastPitch));
+                    possibleLookDirs.add(ReachUtils.getLook(player, player.lastTickYaw, player.lastTickPitch));
                 }
             }
         }

@@ -12,6 +12,7 @@ import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.type.ItemTypes;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
 import com.github.retrooper.packetevents.protocol.player.GameMode;
+import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import com.github.retrooper.packetevents.protocol.potion.PotionTypes;
 import com.github.retrooper.packetevents.protocol.world.states.type.StateTypes;
 import org.jetbrains.annotations.NotNull;
@@ -22,7 +23,8 @@ public class NoSlow extends Check implements PostPredictionListener {
     // The player sends that they switched items the next tick if they switch from an item that can be used
     // to another item that can be used.  What the fuck Mojang.  Affects 1.8 (and most likely 1.7) clients.
     public boolean didSlotChangeLastTick = false;
-    public boolean flaggedLastTick = false;
+    public int flaggedMainHandSlotLastTick = -1;
+    private boolean needFlag;
     private double offsetToFlag;
     private double bestOffset = 1;
     private boolean receivedOffset = false;
@@ -64,15 +66,33 @@ public class NoSlow extends Check implements PostPredictionListener {
 
     @Override
     public void onPredictionComplete(final PredictionComplete predictionComplete) {
+        // Upstream #2864: a failed tick only carries over if the player is still using an item
+        // in the same slot; switching slots must not inherit the previous item's violation state.
+        boolean carryoverFlagged = false;
+        if (needFlag && flaggedMainHandSlotLastTick == player.packetStateData.lastSlotSelected
+                && player.packetStateData.isSlowedByUsingItem() && !didSlotChangeLastTick
+                && !player.isGliding && !player.inVehicle() && !player.isFlying && !player.isRiptidePose
+                && !isExemptNoSlowItem(player.inventory.getHeldItem())
+                && !isExemptNoSlowItem(player.inventory.getOffHand())
+                && !isSpearDashMacroExempt(500L)) {
+            if (flagWithSetback("item(two-tick)")) {
+                resetActiveItemIfConfigured();
+            }
+            carryoverFlagged = true;
+        }
+        needFlag = false;
+
         if (!predictionComplete.isChecked()) return;
 
         // Fix Grim Issue #2708: exempt Elytra gliding, vehicles, creative flight, and riptide from item-use NoSlow
         if (player.isGliding || player.inVehicle() || player.isFlying || player.isRiptidePose) {
-            flaggedLastTick = false;
+            flaggedMainHandSlotLastTick = -1;
             altBuffer = 0.0;
             sprintUseTicks = 0;
             cobwebBuffer = Math.max(0.0, cobwebBuffer - 0.5);
             bestOffset = 1;
+            receivedOffset = false;
+            didSlotChangeLastTick = false;
             return;
         }
 
@@ -84,33 +104,39 @@ public class NoSlow extends Check implements PostPredictionListener {
         boolean exemptUseItem = isExemptNoSlowItem(player.inventory.getHeldItem())
                 || isExemptNoSlowItem(player.inventory.getOffHand())
                 || isSpearDashMacroExempt(500L);
+        int flaggedMainHandSlotThisTick = -1;
         if (player.packetStateData.isSlowedByUsingItem() && !exemptUseItem) {
             // 1.8 users are not slowed the first tick they use an item, strangely
             boolean skipSlotChangeTick = false;
             if (player.getClientVersion().isOlderThanOrEquals(ClientVersion.V_1_8) && didSlotChangeLastTick) {
-                didSlotChangeLastTick = false;
-                flaggedLastTick = false;
+                flaggedMainHandSlotLastTick = -1;
                 skipSlotChangeTick = true;
             }
 
-            if (!skipSlotChangeTick && receivedOffset) {
+            if (!skipSlotChangeTick && receivedOffset
+                    && (player.packetStateData.itemInUseHand == InteractionHand.OFF_HAND
+                        || player.packetStateData.getSlowedByUsingItemSlot() == player.packetStateData.lastSlotSelected)) {
                 if (bestOffset > offsetToFlag) {
                     altBuffer = Math.min(4.0, altBuffer + 1.0);
-                    if (flaggedLastTick) {
+                    boolean usingInOffHand = player.packetStateData.itemInUseHand == InteractionHand.OFF_HAND;
+                    boolean failedLastTickInSameSlot = flaggedMainHandSlotLastTick == player.packetStateData.lastSlotSelected;
+                    if (!carryoverFlagged && (usingInOffHand || failedLastTickInSameSlot)) {
                         if (flagWithSetback(String.format("item(off=%.4f)", bestOffset))) {
                             resetActiveItemIfConfigured();
                         }
                         altBuffer = Math.max(0.0, altBuffer - 1.0);
-                    } else if (checkAlternatingBypass && altBuffer >= 2.0) {
+                    } else if (!carryoverFlagged && checkAlternatingBypass && altBuffer >= 2.0) {
                         if (flagWithSetback(String.format("alt-tick(off=%.4f)", bestOffset))) {
                             resetActiveItemIfConfigured();
                         }
                         altBuffer = 1.0;
                     }
-                    flaggedLastTick = true;
+                    if (!usingInOffHand) {
+                        flaggedMainHandSlotThisTick = player.packetStateData.lastSlotSelected;
+                        needFlag = true;
+                    }
                 } else {
                     reward();
-                    flaggedLastTick = false;
                     // Decays gradually instead of hard-resetting so 1-on/1-off alternating NoSlow still accumulates
                     altBuffer = Math.max(0.0, altBuffer - 0.35);
                 }
@@ -139,7 +165,6 @@ public class NoSlow extends Check implements PostPredictionListener {
                 sprintUseTicks = Math.max(0, sprintUseTicks - 1);
             }
         } else {
-            flaggedLastTick = false;
             sprintUseTicks = 0;
             // Gradual decay catches re-click/blink NoSlow toggling every 1-2 ticks
             altBuffer = Math.max(0.0, altBuffer - 0.15);
@@ -169,8 +194,10 @@ public class NoSlow extends Check implements PostPredictionListener {
             cobwebBuffer = Math.max(0.0, cobwebBuffer - 0.5);
         }
 
+        flaggedMainHandSlotLastTick = flaggedMainHandSlotThisTick;
         bestOffset = 1;
         receivedOffset = false;
+        didSlotChangeLastTick = false;
     }
 
     public void handlePredictionAnalysis(double offset) {
