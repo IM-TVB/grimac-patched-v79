@@ -14,10 +14,13 @@ import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPl
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerFlying;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.function.LongSupplier;
+
 @CheckData(name = "Autoclicker", stableKey = "grim.combat.autoclicker", description = "Clicked faster or more consistently than humanly possible")
 public class Autoclicker extends Check implements PacketReceiveListener {
 
     private static final int SAMPLE_SIZE = 20;
+    private LongSupplier timeSource = System::nanoTime; // Injectable clock for deterministic tests
 
     private boolean enabled;
     private int maxCps;
@@ -79,7 +82,7 @@ public class Autoclicker extends Check implements PacketReceiveListener {
 
         // Advance tickCounter on validated CLIENT_TICK_END for 1.21.2+ clients (>=30ms spacing, <=22/sec)
         if (event.getPacketType() == PacketType.Play.Client.CLIENT_TICK_END && player.supportsEndTick()) {
-            long now = System.nanoTime();
+            long now = timeSource.getAsLong();
             if (tickEndWindowStartNanos == 0 || (now - tickEndWindowStartNanos) >= 1_000_000_000L) {
                 tickEndWindowStartNanos = now;
                 tickEndsInWindow = 0;
@@ -104,7 +107,7 @@ public class Autoclicker extends Check implements PacketReceiveListener {
         }
 
         if (WrapperPlayClientPlayerFlying.isFlying(event.getPacketType())) {
-            long now = System.nanoTime();
+            long now = timeSource.getAsLong();
             if (lastFlyingNanos != 0 && (now - lastFlyingNanos) > 250_000_000L) {
                 ignoreBurstUntilNanos = now + 150_000_000L;
                 attacksThisTick = 0;
@@ -173,7 +176,7 @@ public class Autoclicker extends Check implements PacketReceiveListener {
 
             // 1. Impossible same-tick multi-attack burst (4+ attacks in 1 client tick, lag-flush safe)
             int burstMin = isBedrockPlayer() ? 5 : 4;
-            if (checkBurst && attacksThisTick >= burstMin && System.nanoTime() >= ignoreBurstUntilNanos) {
+            if (checkBurst && attacksThisTick >= burstMin && timeSource.getAsLong() >= ignoreBurstUntilNanos) {
                 burstBuffer += 1.0;
                 if (burstBuffer >= 2.0) {
                     burstBuffer = 1.0;
@@ -186,7 +189,7 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                 burstBuffer = Math.max(0, burstBuffer - 0.25);
             }
 
-            if (System.nanoTime() >= ignoreBurstUntilNanos) {
+            if (timeSource.getAsLong() >= ignoreBurstUntilNanos) {
                 checkAttackHighCps();
                 if (checkConsistency && !isBedrockPlayer()) {
                     checkAttackConsistency();
@@ -211,7 +214,7 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                 return;
             }
 
-            if (System.nanoTime() < ignoreBurstUntilNanos) {
+            if (timeSource.getAsLong() < ignoreBurstUntilNanos) {
                 lastSwingTick = -100;
                 return;
             }

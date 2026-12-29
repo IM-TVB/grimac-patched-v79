@@ -19,7 +19,6 @@ import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPl
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityStatus;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.Locale;
 
 @CheckData(name = "AutoTotem", stableKey = "grim.combat.autototem", description = "Automatically equipped a Totem of Undying into the offhand")
 public class AutoTotem extends Check implements PacketReceiveListener, PacketSendListener {

@@ -26,7 +26,8 @@ import org.junit.jupiter.api.Test;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Supplier;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.LongSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -67,6 +68,10 @@ class AutoclickerTest {
         when(player.getClientVersion()).thenReturn(ClientVersion.V_1_21_4);
         when(player.supportsEndTick()).thenReturn(false);
         check = new Autoclicker(player);
+        AtomicLong clock = new AtomicLong(1_000_000_000L);
+        Field clockField = Autoclicker.class.getDeclaredField("timeSource");
+        clockField.setAccessible(true);
+        clockField.set(check, (LongSupplier) () -> clock.addAndGet(50_000_000L));
     }
 
     @AfterEach
