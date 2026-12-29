@@ -54,6 +54,19 @@ public class Autoclicker extends Check implements PacketReceiveListener {
     private int attacksThisTick = 0;
     private double burstBuffer = 0;
 
+    // Attack-only CPS & interval tracking. Packet-only KillAura clients can omit ANIMATION/PUNCH
+    // entirely and send up to (burstMin - 1) attacks per tick without tripping swing-based CPS.
+    private final int[] attacksPerTickRing = new int[20];
+    private int attackRingIdx = 0;
+    private int attacksIn20Ticks = 0;
+    private double attackCpsBuffer = 0;
+    private long lastAttackCpsFlagTick = -100;
+    private final int[] attackIntervalSamples = new int[SAMPLE_SIZE];
+    private int attackSampleIndex = 0;
+    private int attackSampleCount = 0;
+    private long lastAttackIntervalTick = -100;
+    private double attackConsistencyBuffer = 0;
+
     public Autoclicker(GrimPlayer player) {
         super(player);
     }
@@ -80,6 +93,7 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                 swingsIn20Ticks += swingsThisTick;
                 ringIdx++;
                 swingsThisTick = 0;
+                rollAttackWindow();
                 tickCounter++;
                 attacksThisTick = 0;
                 if (isDigging && (tickCounter - lastDigTick) > 60) {
@@ -96,6 +110,13 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                 attacksThisTick = 0;
                 swingsThisTick = 0;
                 lastSwingTick = -100;
+                lastAttackIntervalTick = -100;
+                sampleIndex = 0;
+                sampleCount = 0;
+                consistencyBuffer = 0;
+                attackSampleIndex = 0;
+                attackSampleCount = 0;
+                attackConsistencyBuffer = 0;
             }
             lastFlyingNanos = now;
 
@@ -109,6 +130,7 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                 swingsIn20Ticks += swingsThisTick;
                 ringIdx++;
                 swingsThisTick = 0;
+                rollAttackWindow();
 
                 tickCounter++;
                 attacksThisTick = 0;
@@ -162,6 +184,13 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                 }
             } else if (attacksThisTick == 1) {
                 burstBuffer = Math.max(0, burstBuffer - 0.25);
+            }
+
+            if (System.nanoTime() >= ignoreBurstUntilNanos) {
+                checkAttackHighCps();
+                if (checkConsistency && !isBedrockPlayer()) {
+                    checkAttackConsistency();
+                }
             }
             return;
         }
@@ -256,6 +285,75 @@ public class Autoclicker extends Check implements PacketReceiveListener {
             }
         }
         lastSwingTick = tickCounter;
+    }
+
+    private void rollAttackWindow() {
+        int slot = attackRingIdx % 20;
+        attacksIn20Ticks -= attacksPerTickRing[slot];
+        attacksPerTickRing[slot] = attacksThisTick;
+        attacksIn20Ticks += attacksThisTick;
+        attackRingIdx++;
+    }
+
+    private void checkAttackHighCps() {
+        if (maxCps <= 0) return;
+        int cps = attacksIn20Ticks + attacksThisTick;
+        int effectiveMaxCps = isBedrockPlayer() ? (maxCps + 10) : maxCps;
+        if (cps > effectiveMaxCps) {
+            if ((tickCounter - lastAttackCpsFlagTick) >= 10) {
+                lastAttackCpsFlagTick = tickCounter;
+                attackCpsBuffer += 1.0;
+                if (attackCpsBuffer >= 2.0) {
+                    attackCpsBuffer = 1.0;
+                    flagAndSuppress("attack-high-cps(cps=" + cps + ")");
+                }
+            }
+        } else {
+            attackCpsBuffer = Math.max(0, attackCpsBuffer - 0.1);
+        }
+    }
+
+    private void checkAttackConsistency() {
+        if (lastAttackIntervalTick >= 0) {
+            long delta = tickCounter - lastAttackIntervalTick;
+            if (delta >= 1 && delta <= 10) {
+                attackIntervalSamples[attackSampleIndex] = (int) delta;
+                attackSampleIndex = (attackSampleIndex + 1) % SAMPLE_SIZE;
+                if (attackSampleCount < SAMPLE_SIZE) {
+                    attackSampleCount++;
+                }
+
+                if (attackSampleCount == SAMPLE_SIZE && attackSampleIndex == 0) {
+                    double sum = 0;
+                    for (int s : attackIntervalSamples) sum += s;
+                    double mean = sum / SAMPLE_SIZE;
+
+                    double varSum = 0;
+                    for (int s : attackIntervalSamples) {
+                        double d = s - mean;
+                        varSum += d * d;
+                    }
+                    double stdDev = Math.sqrt(varSum / SAMPLE_SIZE);
+
+                    if (mean <= 3.5 && stdDev < 0.08) {
+                        attackConsistencyBuffer += 1.5;
+                        if (attackConsistencyBuffer >= 3.0) {
+                            attackConsistencyBuffer = 1.5;
+                            flagAndSuppress(String.format("attack-constant-delay(avg=%.2ft, std=%.3f)", mean, stdDev));
+                        }
+                    } else if (mean <= 2.5 && stdDev < 0.25) {
+                        attackConsistencyBuffer += 1.0;
+                        if (attackConsistencyBuffer >= 3.0) {
+                            attackConsistencyBuffer = 1.5;
+                            flagAndSuppress(String.format("attack-low-variance(avg=%.2ft, std=%.3f)", mean, stdDev));
+                        }
+                    } else {
+                        attackConsistencyBuffer = Math.max(0, attackConsistencyBuffer - 0.5);
+                    }
+                }
+            }
+        }
+        lastAttackIntervalTick = tickCounter;
     }
 
     private boolean flagAndSuppress(String verbose) {

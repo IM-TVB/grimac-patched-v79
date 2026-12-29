@@ -33,6 +33,7 @@ public class Criticals extends Check implements PacketReceiveListener {
     private boolean hasLastY = false;
     private double lastY = 0;
     private double lastDy = 0;
+    private double lastPositionDy = 0;
     private double prevDy = 0;
     private boolean lastPacketOnGround = true;
     private boolean prevPacketOnGround = true;
@@ -89,11 +90,14 @@ public class Criticals extends Check implements PacketReceiveListener {
             if (isExemptEnv()) {
                 lastExemptTick = tickCounter;
                 lastMicroHopTick = -100;
+                lastPositionDy = 0;
             }
             long now = System.nanoTime();
             if (lastFlyingNanos != 0 && (now - lastFlyingNanos) > 250_000_000L) {
                 ignoreBurstUntilNanos = now + 150_000_000L;
                 lastMicroHopTick = -100;
+                lastPositionDy = 0;
+                hasLastY = false;
             }
             lastFlyingNanos = now;
             WrapperPlayClientPlayerFlying flying = new WrapperPlayClientPlayerFlying(event);
@@ -106,28 +110,32 @@ public class Criticals extends Check implements PacketReceiveListener {
                     // Detect symmetrical packet-criticals micro-hop: small up (0.0001..0.11) followed by matching down
                     // Must violate vanilla gravity ((lastDy - 0.08) * 0.98) and originate from ground/flat motion
                     // so legit jump-crits at jump apex / Jump Boost / low ceilings NEVER false
-                    double expectedGravityDy = (lastDy - 0.08) * 0.98;
+                    double expectedGravityDy = (lastPositionDy - 0.08) * 0.98;
                     boolean violatesGravity = Math.abs(dy - expectedGravityDy) > 0.015;
                     boolean startedFromGround = prevPacketOnGround || Math.abs(prevDy) < 0.005;
                     if (checkPacketHop
                             && !onGround && !lastPacketOnGround
                             && startedFromGround
                             && violatesGravity
-                            && lastDy > 0.0001 && lastDy < 0.11
+                            && lastPositionDy > 0.0001 && lastPositionDy < 0.11
                             && dy < -0.0001 && dy > -0.11
-                            && Math.abs(lastDy + dy) < 0.015) {
+                            && Math.abs(lastPositionDy + dy) < 0.015) {
                         lastMicroHopTick = tickCounter;
-                        lastMicroHopAmp = lastDy;
+                        lastMicroHopAmp = lastPositionDy;
                     }
                     prevDy = lastDy;
                     lastDy = dy;
+                    lastPositionDy = dy;
                 } else {
                     prevDy = 0;
                     lastDy = 0;
+                    lastPositionDy = 0;
                 }
                 lastY = y;
                 hasLastY = true;
             } else {
+                // Rotation-only or ground-only flying packets must not erase the last real Y delta:
+                // packet-criticals clients often interleave a look packet between the up and down hop.
                 prevDy = lastDy;
                 lastDy = 0;
             }
@@ -159,6 +167,7 @@ public class Criticals extends Check implements PacketReceiveListener {
         if (isExemptEnv()) {
             lastExemptTick = tickCounter;
             lastMicroHopTick = -100;
+            lastPositionDy = 0;
             return;
         }
         if ((tickCounter - lastExemptTick) <= 10 || System.nanoTime() < ignoreBurstUntilNanos) return;

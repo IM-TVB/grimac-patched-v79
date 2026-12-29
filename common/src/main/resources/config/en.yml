@@ -292,7 +292,7 @@ Criticals:
     check-ground-spoof: true
 
 Autoclicker:
-    # Vulcan/Matrix-style high CPS, robotic constant-delay, and same-tick burst detector
+    # Vulcan/Matrix-style high CPS, robotic constant-delay, and same-tick burst detector (swings and attack packets)
     enabled: true
     max-cps: 22
     check-consistency: true

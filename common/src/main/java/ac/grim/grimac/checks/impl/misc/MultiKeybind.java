@@ -185,8 +185,12 @@ public class MultiKeybind extends Check implements PacketReceiveListener {
         if (event.getPacketType() == PacketType.Play.Client.ENTITY_ACTION) {
             WrapperPlayClientEntityAction.Action act = new WrapperPlayClientEntityAction(event).getAction();
             if (act == WrapperPlayClientEntityAction.Action.START_SNEAKING) {
-                if (checkKeyPairs && burstSafe && (isSameTickPair(lastOffhandTick, lastOffhandNanos, now)
-                        || isSameTickPair(lastSlotTick, lastSlotNanos, now))) {
+                boolean pairedOffhand = isSameTickPair(lastOffhandTick, lastOffhandNanos, now);
+                boolean pairedSlot = isSameTickPair(lastSlotTick, lastSlotNanos, now);
+                if (checkKeyPairs && burstSafe && (pairedOffhand || pairedSlot)) {
+                    // Consume the paired action so a third action in the same tick cannot double-count it
+                    if (pairedOffhand) lastOffhandTick = -100;
+                    if (pairedSlot) lastSlotTick = -100;
                     sneakSwapBuf += 1.0;
                     if (sneakSwapBuf >= 4.0) {
                         sneakSwapBuf = 1.5;
@@ -216,6 +220,7 @@ public class MultiKeybind extends Check implements PacketReceiveListener {
             }
 
             if (checkKeyPairs && burstSafe && isSameTickPair(lastSneakTick, lastSneakNanos, now)) {
+                lastSneakTick = -100;
                 sneakSwapBuf += 1.0;
                 if (sneakSwapBuf >= 4.0) {
                     sneakSwapBuf = 1.5;
@@ -235,6 +240,7 @@ public class MultiKeybind extends Check implements PacketReceiveListener {
             if (dig.getAction() == DiggingAction.SWAP_ITEM_WITH_OFFHAND) {
                 if (checkKeyPairs && burstSafe) {
                     if (isSameTickPair(lastAttackTick, lastAttackNanos, now)) {
+                        lastAttackTick = -100;
                         offhandAttackBuf += 1.0;
                         if (offhandAttackBuf >= 3.0) {
                             offhandAttackBuf = 1.0;
@@ -244,6 +250,7 @@ public class MultiKeybind extends Check implements PacketReceiveListener {
                         offhandAttackBuf = Math.max(0, offhandAttackBuf - 0.25);
                     }
                     if (isSameTickPair(lastUseTick, lastUseNanos, now)) {
+                        lastUseTick = -100;
                         offhandUseBuf += 1.0;
                         if (offhandUseBuf >= 3.0) {
                             offhandUseBuf = 1.0;
@@ -253,6 +260,7 @@ public class MultiKeybind extends Check implements PacketReceiveListener {
                         offhandUseBuf = Math.max(0, offhandUseBuf - 0.25);
                     }
                     if (isSameTickPair(lastSneakTick, lastSneakNanos, now)) {
+                        lastSneakTick = -100;
                         sneakSwapBuf += 1.0;
                         if (sneakSwapBuf >= 4.0) {
                             sneakSwapBuf = 1.5;
@@ -285,6 +293,7 @@ public class MultiKeybind extends Check implements PacketReceiveListener {
                 }
 
                 if (isSameTickPair(lastOffhandTick, lastOffhandNanos, now)) {
+                    lastOffhandTick = -100;
                     offhandAttackBuf += 1.0;
                     if (offhandAttackBuf >= 3.0) {
                         offhandAttackBuf = 1.0;
@@ -295,6 +304,7 @@ public class MultiKeybind extends Check implements PacketReceiveListener {
                 }
 
                 if (isSameTickPair(lastUseTick, lastUseNanos, now)) {
+                    lastUseTick = -100;
                     attackUseBuf += 1.0;
                     if (attackUseBuf >= 3.0) {
                         attackUseBuf = 1.0;
@@ -324,6 +334,7 @@ public class MultiKeybind extends Check implements PacketReceiveListener {
                 }
 
                 if (isSameTickPair(lastOffhandTick, lastOffhandNanos, now)) {
+                    lastOffhandTick = -100;
                     offhandUseBuf += 1.0;
                     if (offhandUseBuf >= 3.0) {
                         offhandUseBuf = 1.0;
@@ -334,6 +345,7 @@ public class MultiKeybind extends Check implements PacketReceiveListener {
                 }
 
                 if (isSameTickPair(lastAttackTick, lastAttackNanos, now)) {
+                    lastAttackTick = -100;
                     attackUseBuf += 1.0;
                     if (attackUseBuf >= 3.0) {
                         attackUseBuf = 1.0;

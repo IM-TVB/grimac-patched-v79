@@ -167,12 +167,13 @@ public class Scaffold extends Check implements PacketReceiveListener {
                 if (dt >= 1 && dt <= 2) {
                     float pitchRise = placePitch - rawPitch;
                     if (pitchRise > 35.0f && Math.abs(rawPitch - prePlacePitch) < 12.0f) {
+                        float downPitch = placePitch;
                         lastSnapCandidateTick = -100;
                         placePitch = 0;
                         snapBuffer += 1.0;
                         if (snapBuffer >= 3.0) {
                             snapBuffer = 1.5;
-                            flag(String.format("pitch-snap(down=%.1f, up=%.1f)", placePitch == 0 ? prePlacePitch + pitchRise : placePitch, rawPitch));
+                            flag(String.format("pitch-snap(down=%.1f, up=%.1f)", downPitch, rawPitch));
                         }
                     }
                 } else if (dt > 2) {

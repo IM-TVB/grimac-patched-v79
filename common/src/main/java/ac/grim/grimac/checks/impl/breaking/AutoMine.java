@@ -14,6 +14,8 @@ import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPl
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerFlying;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.function.LongSupplier;
+
 
 /**
  * Anti-Baritone / AutoMine / Nuker detector (100% tick-based & server-spike proof):
@@ -27,6 +29,9 @@ public class AutoMine extends Check implements PacketReceiveListener {
 
     private static final int CADENCE_WINDOW = 16;
     private static final long BURST_WINDOW_NANOS = 25_000_000L; // 25ms wall-clock burst gate (stationary 1.9+ safe)
+
+    // Injectable clock for deterministic burst-window tests; production always uses System::nanoTime.
+    private LongSupplier timeSource = System::nanoTime;
 
     private boolean enabled;
     private boolean cancelFlaggedDigs;
@@ -107,7 +112,7 @@ public class AutoMine extends Check implements PacketReceiveListener {
 
         // Advance tickCounter on validated CLIENT_TICK_END for 1.21.2+ clients (>=30ms spacing, <=22/sec)
         if (event.getPacketType() == PacketType.Play.Client.CLIENT_TICK_END && player.supportsEndTick()) {
-            long now = System.nanoTime();
+            long now = timeSource.getAsLong();
             if (tickEndWindowStartNanos == 0 || (now - tickEndWindowStartNanos) >= 1_000_000_000L) {
                 tickEndWindowStartNanos = now;
                 tickEndsInWindow = 0;
@@ -116,15 +121,13 @@ public class AutoMine extends Check implements PacketReceiveListener {
                 lastTickEndNanos = now;
                 tickEndsInWindow++;
                 tickCounter++;
-                digsInBurstCount = 0;
-                digBurstWindowStartNanos = 0;
             }
             return;
         }
 
         if (WrapperPlayClientPlayerFlying.isFlying(event.getPacketType())) {
             WrapperPlayClientPlayerFlying flying = new WrapperPlayClientPlayerFlying(event);
-            long now = System.nanoTime();
+            long now = timeSource.getAsLong();
             if (lastFlyingNanos != 0 && (now - lastFlyingNanos) > 250_000_000L) {
                 ignoreBurstUntilNanos = now + 150_000_000L;
                 digsInBurstCount = 0;
@@ -149,8 +152,6 @@ public class AutoMine extends Check implements PacketReceiveListener {
 
             if (!player.supportsEndTick()) {
                 tickCounter++;
-                digsInBurstCount = 0;
-                digBurstWindowStartNanos = 0;
             }
 
             if (player.uncertaintyHandler.lastTeleportTicks.hasOccurredSince(5)) {
@@ -220,7 +221,7 @@ public class AutoMine extends Check implements PacketReceiveListener {
 
         if (action != DiggingAction.START_DIGGING) return;
 
-        long now = System.nanoTime();
+        long now = timeSource.getAsLong();
         long posKey = packPos(pos);
 
         // 1. Nuker multi-block burst (>=4 distinct blocks started within 25ms wall-clock; safe for stationary 1.9+ clients)

@@ -302,7 +302,7 @@ public class KillAura extends Check implements PacketReceiveListener, RotationLi
                 tickEndWindowStartNanos = now;
                 tickEndsInWindow = 0;
             }
-            if (tickEndsInWindow < 25 && (lastTickEndNanos == 0 || (now - lastTickEndNanos) >= 10_000_000L)) {
+            if (tickEndsInWindow < 22 && (lastTickEndNanos == 0 || (now - lastTickEndNanos) >= 30_000_000L)) {
                 lastTickEndNanos = now;
                 tickEndsInWindow++;
                 threwUtilityAfterSwitchThisTick = false;
