@@ -272,7 +272,8 @@ MaceExploit:
     elytra-cancel-ticks: 0
     # Catch 0-tick Sword -> Mace -> Sword attribute/breach/density swaps
     check-auto-swap: true
-    # Catch AutoMace mods/macros (BreachSwap 1-3t & robotic macro, inv/offhand swap, silent-snap, Elytra/WindCharge->Mace)
+    # Catch AutoMace mods/macros (BreachSwap 1-3t & robotic macro, same-tick/inv/offhand swap, silent-snap,
+    # Elytra/WindCharge->Mace, and swapless robotic falling-smash cadence)
     check-auto-mace: true
     # Catch 0-tick, 1-tick, 2-3 tick fast same-target, offhand-swap, and constant-delay Auto Stun Slam (Axe -> Mace)
     check-stun-slam: true
