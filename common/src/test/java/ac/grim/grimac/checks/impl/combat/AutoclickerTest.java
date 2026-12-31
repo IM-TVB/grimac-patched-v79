@@ -14,9 +14,11 @@ import com.github.retrooper.packetevents.manager.server.ServerVersion;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.protocol.packettype.PacketTypeCommon;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
+import com.github.retrooper.packetevents.protocol.player.InteractionHand;
 import com.github.retrooper.packetevents.protocol.player.User;
 import com.github.retrooper.packetevents.protocol.world.Location;
 import com.github.retrooper.packetevents.wrapper.PacketWrapper;
+import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientAnimation;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientAttack;
 import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPlayerFlying;
 import org.junit.jupiter.api.AfterEach;
@@ -139,5 +141,19 @@ class AutoclickerTest {
             }
         }
         assertTrue(flags.isEmpty(), "Unexpected flags for human-like clicking: " + flags);
+    }
+
+    @Test
+    void doesNotFlagLegit10CpsWithArmSwings() {
+        // A steady 10 CPS player clicking with normal arm swings produces exact 2-tick deltas (stdDev = 0)
+        // due to 20 TPS tick quantization and must never be false-flagged.
+        for (int i = 0; i < 120; i++) {
+            tick();
+            if (i % 2 == 0) {
+                attack();
+                receive(PacketType.Play.Client.ANIMATION, new WrapperPlayClientAnimation(InteractionHand.MAIN_HAND));
+            }
+        }
+        assertTrue(flags.isEmpty(), "Unexpected flags for legit 10 CPS with swings: " + flags);
     }
 }

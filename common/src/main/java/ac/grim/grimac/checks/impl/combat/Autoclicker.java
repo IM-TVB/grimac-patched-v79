@@ -68,6 +68,7 @@ public class Autoclicker extends Check implements PacketReceiveListener {
     private int attackSampleIndex = 0;
     private int attackSampleCount = 0;
     private long lastAttackIntervalTick = -100;
+    private long lastSwingForAttackTick = -100;
     private double attackConsistencyBuffer = 0;
 
     public Autoclicker(GrimPlayer player) {
@@ -113,6 +114,7 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                 attacksThisTick = 0;
                 swingsThisTick = 0;
                 lastSwingTick = -100;
+                lastSwingForAttackTick = -100;
                 lastAttackIntervalTick = -100;
                 sampleIndex = 0;
                 sampleCount = 0;
@@ -200,6 +202,7 @@ public class Autoclicker extends Check implements PacketReceiveListener {
 
         if (event.getPacketType() == PacketType.Play.Client.ANIMATION
                 || event.getPacketType() == PacketType.Play.Client.PUNCH) {
+            lastSwingForAttackTick = tickCounter;
             if (isSpearDashMacroExempt(500L)) {
                 lastSwingTick = -100;
                 return;
@@ -268,14 +271,15 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                     }
                     double stdDev = Math.sqrt(varSum / SAMPLE_SIZE);
 
-                    // Fast clicking with robotic zero-variance (stdDev < 0.08) OR tight low-jitter fast autoclicking (mean <= 2.5, stdDev < 0.25)
-                    if (mean <= 3.5 && stdDev < 0.08) {
+                    // Fast clicking with robotic zero-variance (mean <= 1.6t = >=12.5 CPS over 40 clicks)
+                    // Avoid flagging legitimate 6.7 CPS (3t) or 10 CPS (2t) players quantized by 20 TPS ticks
+                    if (mean <= 1.6 && stdDev < 0.08) {
                         consistencyBuffer += 1.5;
                         if (consistencyBuffer >= 3.0) {
                             consistencyBuffer = 1.5;
                             flagAndSuppress(String.format("constant-delay(avg=%.2ft, std=%.3f)", mean, stdDev));
                         }
-                    } else if (mean <= 2.5 && stdDev < 0.25) {
+                    } else if (mean <= 1.8 && stdDev < 0.15) {
                         consistencyBuffer += 1.0;
                         if (consistencyBuffer >= 3.0) {
                             consistencyBuffer = 1.5;
@@ -285,6 +289,9 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                         consistencyBuffer = Math.max(0, consistencyBuffer - 0.5);
                     }
                 }
+            } else if (delta > 10) {
+                sampleIndex = 0;
+                sampleCount = 0;
             }
         }
         lastSwingTick = tickCounter;
@@ -338,13 +345,20 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                     }
                     double stdDev = Math.sqrt(varSum / SAMPLE_SIZE);
 
-                    if (mean <= 3.5 && stdDev < 0.08) {
+                    // Keep strict thresholds for swingless (packet-only) attacks; use tick-quantization-safe
+                    // thresholds when normal arm swings accompany the attacks so legit 6.7-10 CPS players never false.
+                    boolean hasRecentSwing = (tickCounter - lastSwingForAttackTick) <= 2;
+                    double constantMaxMean = hasRecentSwing ? 1.6 : 3.5;
+                    double lowVarMaxMean = hasRecentSwing ? 1.8 : 2.5;
+                    double lowVarMaxStd = hasRecentSwing ? 0.15 : 0.25;
+
+                    if (mean <= constantMaxMean && stdDev < 0.08) {
                         attackConsistencyBuffer += 1.5;
                         if (attackConsistencyBuffer >= 3.0) {
                             attackConsistencyBuffer = 1.5;
                             flagAndSuppress(String.format("attack-constant-delay(avg=%.2ft, std=%.3f)", mean, stdDev));
                         }
-                    } else if (mean <= 2.5 && stdDev < 0.25) {
+                    } else if (mean <= lowVarMaxMean && stdDev < lowVarMaxStd) {
                         attackConsistencyBuffer += 1.0;
                         if (attackConsistencyBuffer >= 3.0) {
                             attackConsistencyBuffer = 1.5;
@@ -354,6 +368,9 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                         attackConsistencyBuffer = Math.max(0, attackConsistencyBuffer - 0.5);
                     }
                 }
+            } else if (delta > 10) {
+                attackSampleIndex = 0;
+                attackSampleCount = 0;
             }
         }
         lastAttackIntervalTick = tickCounter;

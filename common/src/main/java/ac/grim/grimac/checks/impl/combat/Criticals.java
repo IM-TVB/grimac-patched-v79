@@ -34,6 +34,7 @@ public class Criticals extends Check implements PacketReceiveListener {
     private double lastY = 0;
     private double lastDy = 0;
     private double lastPositionDy = 0;
+    private long lastPositionTick = -100;
     private double prevDy = 0;
     private boolean lastPacketOnGround = true;
     private boolean prevPacketOnGround = true;
@@ -107,6 +108,7 @@ public class Criticals extends Check implements PacketReceiveListener {
                 double y = flying.getLocation().getY();
                 if (hasLastY && (tickCounter - lastExemptTick) > 10) {
                     double dy = y - lastY;
+                    boolean freshPositionDy = (tickCounter - lastPositionTick) <= 2;
                     // Detect symmetrical packet-criticals micro-hop: small up (0.0001..0.11) followed by matching down
                     // Must violate vanilla gravity ((lastDy - 0.08) * 0.98) and originate from ground/flat motion
                     // so legit jump-crits at jump apex / Jump Boost / low ceilings NEVER false
@@ -114,6 +116,7 @@ public class Criticals extends Check implements PacketReceiveListener {
                     boolean violatesGravity = Math.abs(dy - expectedGravityDy) > 0.015;
                     boolean startedFromGround = prevPacketOnGround || Math.abs(prevDy) < 0.005;
                     if (checkPacketHop
+                            && freshPositionDy
                             && !onGround && !lastPacketOnGround
                             && startedFromGround
                             && violatesGravity
@@ -125,19 +128,25 @@ public class Criticals extends Check implements PacketReceiveListener {
                     }
                     prevDy = lastDy;
                     lastDy = dy;
-                    lastPositionDy = dy;
+                    lastPositionDy = onGround ? 0 : dy;
+                    lastPositionTick = onGround ? -100 : tickCounter;
                 } else {
                     prevDy = 0;
                     lastDy = 0;
                     lastPositionDy = 0;
+                    lastPositionTick = -100;
                 }
                 lastY = y;
                 hasLastY = true;
             } else {
-                // Rotation-only or ground-only flying packets must not erase the last real Y delta:
-                // packet-criticals clients often interleave a look packet between the up and down hop.
+                // Rotation-only flying packets must not erase a fresh real Y delta (clients may interleave
+                // a look packet between the up and down hop), but grounded or stale (>2 ticks) deltas must clear.
                 prevDy = lastDy;
                 lastDy = 0;
+                if (onGround || (tickCounter - lastPositionTick) > 2) {
+                    lastPositionDy = 0;
+                    lastPositionTick = -100;
+                }
             }
 
             prevPacketOnGround = lastPacketOnGround;

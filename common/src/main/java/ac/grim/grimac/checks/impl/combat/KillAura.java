@@ -13,6 +13,7 @@ import ac.grim.grimac.utils.data.packetentity.PacketEntity;
 import ac.grim.grimac.utils.math.Vector3dm;
 import ac.grim.grimac.utils.math.VectorUtils;
 import com.github.retrooper.packetevents.event.PacketReceiveEvent;
+import com.github.retrooper.packetevents.protocol.attribute.Attributes;
 import com.github.retrooper.packetevents.protocol.component.ComponentTypes;
 import com.github.retrooper.packetevents.protocol.item.ItemStack;
 import com.github.retrooper.packetevents.protocol.item.enchantment.type.EnchantmentTypes;
@@ -369,15 +370,22 @@ public class KillAura extends Check implements PacketReceiveListener, RotationLi
                 lastRawHSpeed = 0.0;
             }
 
-            // KeepSprint check: scale by Speed potion and exempt Ice/Slime so Speed II PvP never falses
+            // KeepSprint check: scale by Speed potion/MOVEMENT_SPEED attribute, require grounded movement
+            // (sprint-jump takeoff & air decay legitimately exceed 0.235 even after 0.6x attack slow),
+            // and exempt Ice/Slime/stuck-speed/KB/flying transitions so legit PvP never falses.
             if (checkKeepSprint && pendingKeepSprintCheck && !isBedrockPlayer()) {
                 pendingKeepSprintCheck = false;
                 int speedAmp = player.compensatedEntities.getPotionLevelForPlayer(PotionTypes.SPEED).orElse(-1);
                 double speedMult = speedAmp >= 0 ? (1.0 + 0.2 * (speedAmp + 1)) : 1.0;
-                if (hasIncomingSpeed && player.isSprinting && incomingHSpeed > 0.235 * speedMult
+                double attrMult = player.compensatedEntities.self.getAttributeValue(Attributes.MOVEMENT_SPEED) / 0.1;
+                double effectiveMult = Math.max(speedMult, attrMult);
+                if (hasIncomingSpeed && player.isSprinting && player.onGround && player.lastOnGround
+                        && incomingHSpeed > 0.235 * effectiveMult
                         && !player.wasTouchingWater && !player.wasTouchingLava
                         && !player.uncertaintyHandler.isSteppingOnIce
                         && !player.uncertaintyHandler.isSteppingOnSlime
+                        && !player.uncertaintyHandler.wasAffectedByStuckSpeed()
+                        && !player.uncertaintyHandler.lastFlyingTicks.hasOccurredSince(5)
                         && !player.isGliding && !player.inRealVehicle() && !player.isRiptidePose
                         && player.firstBreadKB == null && player.likelyKB == null
                         && player.firstBreadExplosion == null && player.likelyExplosions == null
@@ -511,7 +519,7 @@ public class KillAura extends Check implements PacketReceiveListener, RotationLi
                 return;
             }
             boolean recentSpearDash = holdingSpear || (tickCounter - lastSpearStabTick) <= 5;
-            double switchAngleThreshold = recentSpearDash ? 110.0 : 40.0;
+            double switchAngleThreshold = recentSpearDash ? 110.0 : 65.0;
             if (dtTicks <= 1 && lastTargetPos != null && targetCenter != null && angleBetween > switchAngleThreshold) {
                 cancelFlagAndSuppress(event, String.format("multi-aura(switch=%.1fdeg)", angleBetween));
                 updateLastAttack(entityId, targetCenter);
@@ -859,7 +867,7 @@ public class KillAura extends Check implements PacketReceiveListener, RotationLi
         double bx = b.x - player.x, bz = b.z - player.z;
         double lenA = fastHypot(ax, az);
         double lenB = fastHypot(bx, bz);
-        if (lenA < 0.2 || lenB < 0.2) return 0;
+        if (lenA < 0.7 || lenB < 0.7) return 0;
         double cos = Math.max(-1.0, Math.min(1.0, (ax * bx + az * bz) / (lenA * lenB)));
         return Math.toDegrees(Math.acos(cos));
     }

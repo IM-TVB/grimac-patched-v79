@@ -159,6 +159,9 @@ public class Scaffold extends Check implements PacketReceiveListener {
                 }
                 rawYaw = nyaw;
                 rawPitch = npitch;
+            } else if (hasRawRot) {
+                prevRawYaw = rawYaw;
+                prevRawPitch = rawPitch;
             }
 
             // 1. Check for Pitch Snap-Back right after placing a bridge block under feet (teleport-safe)
