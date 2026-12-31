@@ -19,6 +19,8 @@ import com.github.retrooper.packetevents.wrapper.play.client.WrapperPlayClientPl
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerEntityStatus;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.function.LongSupplier;
+
 
 @CheckData(name = "AutoTotem", stableKey = "grim.combat.autototem", description = "Automatically equipped a Totem of Undying into the offhand")
 public class AutoTotem extends Check implements PacketReceiveListener, PacketSendListener {
@@ -27,6 +29,8 @@ public class AutoTotem extends Check implements PacketReceiveListener, PacketSen
     private static final int OFFHAND_SLOT = 45;
     private static final int OFFHAND_SWAP_BUTTON = 40;
     private static final long INSTANT_WINDOW_NANOS = 25_000_000L; // 25ms wall-clock gate (idle 1.9+ safe)
+    private static final long FLASH_CLOSE_WINDOW_NANOS = 15_000_000L; // <15ms click->close GUI flash gate
+    private LongSupplier timeSource = System::nanoTime; // Injectable clock for deterministic tests
 
     private boolean enabled;
     private boolean cancelFlaggedSwaps;
@@ -39,10 +43,14 @@ public class AutoTotem extends Check implements PacketReceiveListener, PacketSen
     private volatile long lastPopReceivedNanos = 0;
     private volatile boolean awaitingRefill = false;
 
-    // Consistent refill timing window (catches AutoTotem with a fixed delay slider like 150-200ms)
+    // Consistent refill timing window (catches AutoTotem with a fixed delay slider like 150-700ms)
     private final long[] recentRefillMs = new long[4];
     private int refillCount = 0;
     private int refillIndex = 0;
+    private final long[] recentSlowRefillMs = new long[5];
+    private int slowRefillCount = 0;
+    private int slowRefillIndex = 0;
+    private double flashCloseBuffer = 0;
 
     // Per-tick & wall-clock state tracking (safe for stationary 1.9+ clients and 1.21.2+ CLIENT_TICK_END)
     private long tickCounter = 0;
@@ -92,7 +100,7 @@ public class AutoTotem extends Check implements PacketReceiveListener, PacketSen
             WrapperPlayServerEntityStatus status = new WrapperPlayServerEntityStatus(event);
             if (status.getEntityId() == player.entityID && status.getStatus() == ENTITY_STATUS_TOTEM_POP) {
                 player.latencyUtils.addRealTimeTask(player.lastTransactionSent.get(), () -> {
-                    lastPopReceivedNanos = System.nanoTime();
+                    lastPopReceivedNanos = timeSource.getAsLong();
                     awaitingRefill = true;
                 });
             }
@@ -106,7 +114,7 @@ public class AutoTotem extends Check implements PacketReceiveListener, PacketSen
 
         // Advance tickCounter on validated CLIENT_TICK_END for 1.21.2+ clients (>=30ms spacing, <=22/sec)
         if (event.getPacketType() == PacketType.Play.Client.CLIENT_TICK_END && player.supportsEndTick()) {
-            long now = System.nanoTime();
+            long now = timeSource.getAsLong();
             if (tickEndWindowStartNanos == 0 || (now - tickEndWindowStartNanos) >= 1_000_000_000L) {
                 tickEndWindowStartNanos = now;
                 tickEndsInWindow = 0;
@@ -122,7 +130,7 @@ public class AutoTotem extends Check implements PacketReceiveListener, PacketSen
 
         if (WrapperPlayClientPlayerFlying.isFlying(event.getPacketType())) {
             WrapperPlayClientPlayerFlying flying = new WrapperPlayClientPlayerFlying(event);
-            long now = System.nanoTime();
+            long now = timeSource.getAsLong();
             if (lastFlyingNanos != 0 && (now - lastFlyingNanos) > 250_000_000L) {
                 ignoreBurstUntilNanos = now + 150_000_000L;
                 lastMidGuiRotateNanos = 0;
@@ -241,9 +249,27 @@ public class AutoTotem extends Check implements PacketReceiveListener, PacketSen
             return;
         }
 
-        // 2. Inventory AutoTotem via CLICK_WINDOW
+        // 2. Inventory AutoTotem via CLICK_WINDOW & instant GUI-flash CLOSE_WINDOW detection
+        if (event.getPacketType() == PacketType.Play.Client.CLOSE_WINDOW && !event.isCancelled()) {
+            long now = timeSource.getAsLong();
+            if (checkInstantClick && now >= ignoreBurstUntilNanos
+                    && lastTotemOffhandClickTick == tickCounter
+                    && lastTotemOffhandClickNanos != 0
+                    && (now - lastTotemOffhandClickNanos) < FLASH_CLOSE_WINDOW_NANOS) {
+                lastTotemOffhandClickTick = -100;
+                flashCloseBuffer += 1.0;
+                if (flashCloseBuffer >= 2.0) {
+                    flashCloseBuffer = 1.0;
+                    flagAndSuppress(String.format("gui-flash-close(%dms)", (now - lastTotemOffhandClickNanos) / 1_000_000L));
+                }
+            } else {
+                flashCloseBuffer = Math.max(0, flashCloseBuffer - 0.5);
+            }
+            return;
+        }
+
         if (event.getPacketType() == PacketType.Play.Client.CLICK_WINDOW && !event.isCancelled()) {
-            long now = System.nanoTime();
+            long now = timeSource.getAsLong();
             WrapperPlayClientClickWindow click = new WrapperPlayClientClickWindow(event);
             if (click.getWindowId() != 0) {
                 lastClickTick = tickCounter;
@@ -323,8 +349,10 @@ public class AutoTotem extends Check implements PacketReceiveListener, PacketSen
                         fastRefillBuffer = Math.max(0, fastRefillBuffer - 0.5);
                     }
 
-                    // 2d. Robotic fixed-delay AutoTotem slider (e.g. 150ms every single pop with <=30ms spread)
+                    // 2d. Robotic fixed-delay AutoTotem slider (110..239ms over 4 pops, <=30ms spread;
+                    //     OR delayed 240..700ms slider over 5 pops with <=18ms spread)
                     if (elapsedMs >= minInventoryRefillMs && elapsedMs < 240) {
+                        slowRefillCount = 0;
                         recentRefillMs[refillIndex] = elapsedMs;
                         refillIndex = (refillIndex + 1) % recentRefillMs.length;
                         if (refillCount < recentRefillMs.length) refillCount++;
@@ -343,8 +371,29 @@ public class AutoTotem extends Check implements PacketReceiveListener, PacketSen
                                 return;
                             }
                         }
-                    } else if (elapsedMs >= 240) {
+                    } else if (elapsedMs >= 240 && elapsedMs <= 700) {
                         refillCount = 0;
+                        recentSlowRefillMs[slowRefillIndex] = elapsedMs;
+                        slowRefillIndex = (slowRefillIndex + 1) % recentSlowRefillMs.length;
+                        if (slowRefillCount < recentSlowRefillMs.length) slowRefillCount++;
+
+                        if (slowRefillCount == recentSlowRefillMs.length) {
+                            long min = Long.MAX_VALUE, max = Long.MIN_VALUE, sum = 0;
+                            for (long v : recentSlowRefillMs) {
+                                min = Math.min(min, v);
+                                max = Math.max(max, v);
+                                sum += v;
+                            }
+                            if ((max - min) <= 18) {
+                                slowRefillCount = 0;
+                                cancelFlagAndSuppress(event, "consistent-slow-refill(avg=" + (sum / recentSlowRefillMs.length) + "ms, spread=" + (max - min) + "ms)");
+                                recordClick(now, slot);
+                                return;
+                            }
+                        }
+                    } else if (elapsedMs > 700) {
+                        refillCount = 0;
+                        slowRefillCount = 0;
                     }
                 }
             }

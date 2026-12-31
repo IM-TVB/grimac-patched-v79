@@ -156,4 +156,27 @@ class AutoclickerTest {
         }
         assertTrue(flags.isEmpty(), "Unexpected flags for legit 10 CPS with swings: " + flags);
     }
+
+    @Test
+    void catchesOffTickExternalAutoclicker() throws ReflectiveOperationException {
+        // An external 12 CPS (83ms) macro sending fake arm swings stays below 22 CPS and alternates
+        // 1-2 tick deltas, but its wall-clock cadence sits strictly off the 50ms vanilla tick grid.
+        AtomicLong wallClock = new AtomicLong(1_000_000_000L);
+        Field clockField = Autoclicker.class.getDeclaredField("timeSource");
+        clockField.setAccessible(true);
+        clockField.set(check, (LongSupplier) wallClock::get);
+
+        long nextTickNs = wallClock.get() + 50_000_000L;
+        for (int i = 0; i < 45; i++) {
+            wallClock.addAndGet(83_000_000L);
+            while (wallClock.get() >= nextTickNs) {
+                tick();
+                nextTickNs += 50_000_000L;
+            }
+            attack();
+            receive(PacketType.Play.Client.ANIMATION, new WrapperPlayClientAnimation(InteractionHand.MAIN_HAND));
+        }
+        assertTrue(flags.stream().anyMatch(f -> f.startsWith("attack-offtick-macro")),
+                "Expected off-tick external autoclicker flag, got: " + flags);
+    }
 }

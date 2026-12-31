@@ -71,6 +71,14 @@ public class Autoclicker extends Check implements PacketReceiveListener {
     private long lastSwingForAttackTick = -100;
     private double attackConsistencyBuffer = 0;
 
+    // Off-tick external autoclicker / KillAura detector (catches 6.25-18 CPS macros with fake arm swings
+    // whose wall-clock intervals sit strictly off the 50ms vanilla client tick grid with near-zero jitter)
+    private final long[] attackIntervalMs = new long[SAMPLE_SIZE];
+    private int attackMsIndex = 0;
+    private int attackMsCount = 0;
+    private long lastAttackWallNanos = 0;
+    private double offTickMacroBuffer = 0;
+
     public Autoclicker(GrimPlayer player) {
         super(player);
     }
@@ -122,6 +130,10 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                 attackSampleIndex = 0;
                 attackSampleCount = 0;
                 attackConsistencyBuffer = 0;
+                attackMsIndex = 0;
+                attackMsCount = 0;
+                lastAttackWallNanos = 0;
+                offTickMacroBuffer = 0;
             }
             lastFlyingNanos = now;
 
@@ -177,8 +189,9 @@ public class Autoclicker extends Check implements PacketReceiveListener {
             }
 
             // 1. Impossible same-tick multi-attack burst (4+ attacks in 1 client tick, lag-flush safe)
+            long now = timeSource.getAsLong();
             int burstMin = isBedrockPlayer() ? 5 : 4;
-            if (checkBurst && attacksThisTick >= burstMin && timeSource.getAsLong() >= ignoreBurstUntilNanos) {
+            if (checkBurst && attacksThisTick >= burstMin && now >= ignoreBurstUntilNanos) {
                 burstBuffer += 1.0;
                 if (burstBuffer >= 2.0) {
                     burstBuffer = 1.0;
@@ -191,10 +204,11 @@ public class Autoclicker extends Check implements PacketReceiveListener {
                 burstBuffer = Math.max(0, burstBuffer - 0.25);
             }
 
-            if (timeSource.getAsLong() >= ignoreBurstUntilNanos) {
+            if (now >= ignoreBurstUntilNanos) {
                 checkAttackHighCps();
                 if (checkConsistency && !isBedrockPlayer()) {
                     checkAttackConsistency();
+                    checkAttackWallClockMacro(now);
                 }
             }
             return;
@@ -374,6 +388,52 @@ public class Autoclicker extends Check implements PacketReceiveListener {
             }
         }
         lastAttackIntervalTick = tickCounter;
+    }
+
+    /**
+     * Catches external/packet-thread autoclickers and KillAuras (e.g. 12 CPS = 83ms) that evade
+     * tick-based checks by alternating 1-2 tick deltas and sending fake ANIMATION swings.
+     * Only evaluates averages strictly off the 50ms vanilla tick grid so legitimate clients cannot false.
+     */
+    private void checkAttackWallClockMacro(long now) {
+        if (lastAttackWallNanos != 0) {
+            long deltaMs = (now - lastAttackWallNanos) / 1_000_000L;
+            if (deltaMs >= 35L && deltaMs <= 200L) {
+                attackIntervalMs[attackMsIndex] = deltaMs;
+                attackMsIndex = (attackMsIndex + 1) % SAMPLE_SIZE;
+                if (attackMsCount < SAMPLE_SIZE) {
+                    attackMsCount++;
+                }
+
+                if (attackMsCount == SAMPLE_SIZE && attackMsIndex == 0) {
+                    double sum = 0;
+                    for (long s : attackIntervalMs) sum += s;
+                    double avg = sum / SAMPLE_SIZE;
+
+                    double varSum = 0;
+                    for (long s : attackIntervalMs) {
+                        double d = s - avg;
+                        varSum += d * d;
+                    }
+                    double stdDev = Math.sqrt(varSum / SAMPLE_SIZE);
+
+                    boolean offTickGrid = Math.abs((avg % 50.0) - 25.0) < 15.0;
+                    if (avg >= 55.0 && avg <= 160.0 && offTickGrid && stdDev < 4.5) {
+                        offTickMacroBuffer += 1.0;
+                        if (offTickMacroBuffer >= 2.0) {
+                            offTickMacroBuffer = 1.0;
+                            flagAndSuppress(String.format("attack-offtick-macro(avg=%.1fms, std=%.2f)", avg, stdDev));
+                        }
+                    } else {
+                        offTickMacroBuffer = Math.max(0, offTickMacroBuffer - 0.5);
+                    }
+                }
+            } else if (deltaMs > 300L) {
+                attackMsIndex = 0;
+                attackMsCount = 0;
+            }
+        }
+        lastAttackWallNanos = now;
     }
 
     private boolean flagAndSuppress(String verbose) {
